@@ -36,18 +36,18 @@ describe("water host connection", () => {
     expect(hubPlayableGames(manifest({ release: "available", nextAction: "Done" }, false), 4)).toEqual([]);
     const live = manifest({ release: "available", minAge: 6, maxAge: 10 });
     expect(hubPlayableGames(live, 4).map((item) => item.game.gameId)).toEqual(["water"]);
-    expect(sessionTargets(live.catalog, live.registry, 4, "http://localhost:8080")).toEqual([{ gameId: "water", origin, releaseId: "water-release" }]);
+    expect(sessionTargets(live.catalog, live.registry, "http://localhost:8080")).toEqual([{ gameId: "water", origin, releaseId: "water-release", bands: [3, 4, 5, 6], levelsV2: true }]);
     // Dashboard ages govern: ages 6–10 exclude band 1 (ages 3–4).
     expect(hubPlayableGames(live, 1)).toEqual([]);
     expect(hubPlayableGames(manifest({ release: "available", hidden: true }), 4)).toEqual([]);
   });
 
   it("launches only the fixed path and restores an exact water instance", () => {
-    const url = new URL(buildLaunchUrl({ origin, game: water, band: 4, identity, phase: "prepare", seed: 42 }));
+    const url = new URL(buildLaunchUrl({ origin, game: water, band: 4, level: 6, levelsV2: false, identity, phase: "prepare", seed: 42 }));
     expect(url.origin).toBe(origin);
     expect(Object.fromEntries(url.searchParams)).toEqual({ game: "water", band: "4", seed: "42", from: "commons", host_session: identity.session, host_nonce: identity.nonce, host_game: "water", host_phase: "prepare" });
     expect(parseChildMessage(makeMessage("location", identity, { href: HREF }), identity)?.href).toBe(HREF);
-    const restored = new URL(buildLaunchUrl({ origin, game: water, band: 4, identity, phase: "active", seed: 99, resumeHref: HREF }));
+    const restored = new URL(buildLaunchUrl({ origin, game: water, band: 4, level: 6, levelsV2: false, identity, phase: "active", seed: 99, resumeHref: HREF }));
     expect(restored.searchParams.get("seed")).toBe("31");
     expect(restored.searchParams.get("level")).toBe("2");
     expect(restored.searchParams.get("deal")).toBe("2");
@@ -152,6 +152,6 @@ describe("water host connection", () => {
   it("routes the card to a single water session", () => {
     const validate = Route.options.validateSearch;
     if (typeof validate !== "function") throw new Error("Session search validator missing");
-    expect(validate({ band: 4, mode: "single", game: "water" })).toEqual({ band: 4, mode: "single", game: "water" });
+    expect(validate({ band: 4, mode: "single", game: "water" })).toEqual({ difficulty: "v2", level: 6, mode: "single", game: "water" });
   });
 });

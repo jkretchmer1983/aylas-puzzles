@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Check, ChevronDown } from "lucide-react";
-import { PUBLIC_BANDS, bandById } from "@/lib/public-catalog";
+import { LEVELS, levelLabel } from "@/lib/levels";
 
 /**
- * Portrait age chooser: a tactile field that opens a listbox of the six public age bands.
+ * Compact Level chooser (phones, narrow docks and the compact rail): the same tactile field as before,
+ * opening a two-column listbox of the ten Levels instead of ten overflowing tabs.
  * Button + listbox pattern (aria-haspopup / aria-activedescendant) with full keyboard support.
  */
-export function AgeDropdown({ idPrefix, band, onChoose, labelId, label, closed }: {
+export function LevelDropdown({ idPrefix, level, onChoose, labelId, label, closed }: {
   idPrefix: string;
-  band: number;
-  onChoose: (band: number) => void;
+  level: number;
+  onChoose: (level: number) => void;
   /** Id of an existing visible label (e.g. the dock heading); otherwise `label` is rendered. */
   labelId?: string;
   label?: string;
@@ -17,15 +18,14 @@ export function AgeDropdown({ idPrefix, band, onChoose, labelId, label, closed }
   closed?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(band);
+  const [active, setActive] = useState(level);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
-  const selected = bandById(band);
   const ownLabelId = `${idPrefix}-label`;
   const labelledBy = labelId ?? ownLabelId;
   const listId = `${idPrefix}-list`;
-  const optionId = (id: number) => `${idPrefix}-opt-${id}`;
+  const optionId = (n: number) => `${idPrefix}-opt-${n}`;
 
   useEffect(() => { if (closed) setOpen(false); }, [closed]);
   useEffect(() => {
@@ -35,32 +35,34 @@ export function AgeDropdown({ idPrefix, band, onChoose, labelId, label, closed }
     return () => document.removeEventListener("pointerdown", onDown);
   }, [open]);
 
-  const openList = (start = band) => {
+  const openList = (start = level) => {
     setActive(start);
     setOpen(true);
-    requestAnimationFrame(() => listRef.current?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => {
+      listRef.current?.focus({ preventScroll: true });
+      document.getElementById(optionId(start))?.scrollIntoView({ block: "nearest" });
+    });
   };
   const close = (refocus: boolean) => {
     setOpen(false);
     if (refocus) requestAnimationFrame(() => buttonRef.current?.focus({ preventScroll: true }));
   };
-  const choose = (id: number) => { onChoose(id); close(true); };
-  const indexOf = (id: number) => PUBLIC_BANDS.findIndex((item) => item.id === id);
-  const step = (from: number, delta: number) => PUBLIC_BANDS[Math.min(PUBLIC_BANDS.length - 1, Math.max(0, indexOf(from) + delta))]!.id;
+  const choose = (n: number) => { onChoose(n); close(true); };
+  const step = (from: number, delta: number) => Math.min(LEVELS.length, Math.max(1, from + delta));
 
   const onButtonKey = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      openList(event.key === "ArrowDown" ? band : step(band, -1));
+      openList(event.key === "ArrowDown" ? level : step(level, -1));
     }
   };
   const onListKey = (event: KeyboardEvent<HTMLUListElement>) => {
     let next = active;
     switch (event.key) {
-      case "ArrowDown": next = step(active, 1); break;
-      case "ArrowUp": next = step(active, -1); break;
-      case "Home": next = PUBLIC_BANDS[0]!.id; break;
-      case "End": next = PUBLIC_BANDS[PUBLIC_BANDS.length - 1]!.id; break;
+      case "ArrowDown": case "ArrowRight": next = step(active, 1); break;
+      case "ArrowUp": case "ArrowLeft": next = step(active, -1); break;
+      case "Home": next = LEVELS[0]!; break;
+      case "End": next = LEVELS[LEVELS.length - 1]!; break;
       case "Enter": case " ": event.preventDefault(); choose(active); return;
       case "Escape": event.preventDefault(); close(true); return;
       case "Tab": setOpen(false); return;
@@ -72,7 +74,7 @@ export function AgeDropdown({ idPrefix, band, onChoose, labelId, label, closed }
   };
 
   return <div ref={rootRef} className={`commons-age-select${open ? " is-open" : ""}`}>
-    {!labelId && <span id={ownLabelId} className="commons-age-select-label">{label ?? "Choose your age"}</span>}
+    {!labelId && <span id={ownLabelId} className="commons-age-select-label">{label ?? "Choose your level"}</span>}
     <button
       ref={buttonRef}
       id={`${idPrefix}-button`}
@@ -85,7 +87,7 @@ export function AgeDropdown({ idPrefix, band, onChoose, labelId, label, closed }
       onClick={() => (open ? close(false) : openList())}
       onKeyDown={onButtonKey}
     >
-      <span className="commons-age-select-value">{selected.label}</span>
+      <span className="commons-age-select-value">{levelLabel(level)}</span>
       <span className="commons-age-select-chevron" aria-hidden="true"><ChevronDown /></span>
     </button>
     <ul
@@ -95,20 +97,20 @@ export function AgeDropdown({ idPrefix, band, onChoose, labelId, label, closed }
       tabIndex={-1}
       aria-labelledby={labelledBy}
       aria-activedescendant={open ? optionId(active) : undefined}
-      className="commons-age-select-list"
+      className="commons-age-select-list commons-level-list"
       hidden={!open}
       onKeyDown={onListKey}
       onBlur={(event) => { if (!rootRef.current?.contains(event.relatedTarget as Node | null)) setOpen(false); }}
     >
-      {PUBLIC_BANDS.map((item) => <li
-        key={item.id}
-        id={optionId(item.id)}
+      {LEVELS.map((n) => <li
+        key={n}
+        id={optionId(n)}
         role="option"
-        aria-selected={band === item.id}
-        className={`commons-age-option${active === item.id ? " is-active" : ""}`}
-        onPointerMove={() => setActive(item.id)}
-        onClick={() => choose(item.id)}
-      >{band === item.id ? <Check aria-hidden="true" /> : <span className="commons-age-option-dot" aria-hidden="true" />}{item.label}</li>)}
+        aria-selected={level === n}
+        className={`commons-age-option${active === n ? " is-active" : ""}`}
+        onPointerMove={() => setActive(n)}
+        onClick={() => choose(n)}
+      >{level === n ? <Check aria-hidden="true" /> : <span className="commons-age-option-dot" aria-hidden="true" />}{levelLabel(n)}</li>)}
     </ul>
   </div>;
 }

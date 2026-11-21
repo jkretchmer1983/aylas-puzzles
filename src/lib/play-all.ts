@@ -43,9 +43,9 @@ export function resumePlayAllGame(band: number, eligible: string[], currentId: s
   try { localStorage.setItem(storageKey(band), JSON.stringify({ band, eligible, seen })); } catch { /* Storage is optional. */ }
 }
 
-/** Honest Play All copy: one eligible game is a fresh puzzle of that game, not a mix. */
-export function playAllNote(playable: readonly { name: string }[], band: { min: number; max: number }) {
-  if (playable.length === 0) return "New adventures for this age are arriving soon.";
-  if (playable.length === 1) return `Only one adventure is ready for ages ${band.min}–${band.max}: starts a fresh ${playable[0]!.name} puzzle.`;
-  return `A surprise mix of ${playable.length} adventures for ages ${band.min}–${band.max}.`;
+/** Honest Play All copy: one eligible game is a fresh puzzle of that game, not a mix. No ages. */
+export function playAllNote(playable: readonly { name: string }[]) {
+  if (playable.length === 0) return "New adventures are arriving soon.";
+  if (playable.length === 1) return `Only one adventure is ready right now: starts a fresh ${playable[0]!.name} puzzle.`;
+  return `A surprise mix of ${playable.length} adventures.`;
 }

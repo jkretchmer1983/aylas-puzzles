@@ -183,3 +183,7 @@ same-version document reuse; changed public build with unchanged registry; same-
 active-puzzle retention on failed release lookup; two-frame maximum. Live root rendered all key
 courtyard images and zero playable cards (expected empty registry). No broad screenshot sweep.
 The preview harness reported successful builds; manual production builds/typechecks are not run here.
+
+## Levels 1–10 (hub contract v2)
+See docs/LEVELS-1-10-HUB.md for the `difficulty=v2&level=N` query, legacy band migration, launch rules for upgraded vs
+classic games, the session model and the release order.

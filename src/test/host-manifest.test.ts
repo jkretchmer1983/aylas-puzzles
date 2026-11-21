@@ -33,12 +33,15 @@ describe("public release rules", () => {
     const record = m.catalog.records[0];
     if (!record) throw new Error("Till record missing");
     expect(roleAdapterResolver(m.catalog, m.registry)(record, 4)?.templateId).toBe("money-change");
-    expect(sessionTargets(m.catalog, m.registry, 4, "http://localhost:8080")).toEqual([{ gameId: "money-change", origin, releaseId: "till-20261119023422-gekdo4" }]);
-    const url = new URL(buildLaunchUrl({ origin, game, band: 4, seed: 42, phase: "active", identity: { session: "session123", nonce: "nonce1234", gameId: game.gameId } }));
+    expect(sessionTargets(m.catalog, m.registry, "http://localhost:8080")).toEqual([{ gameId: "money-change", origin, releaseId: "till-20261119023422-gekdo4", bands: [3, 4, 5, 6], levelsV2: true }]);
+    const url = new URL(buildLaunchUrl({ origin, game, band: 4, level: 6, levelsV2: false, seed: 42, phase: "active", identity: { session: "session123", nonce: "nonce1234", gameId: game.gameId } }));
     expect(url.origin).toBe(origin);
     expect(url.pathname).toBe("/money-change");
     expect(url.searchParams.get("s")).toBe("42");
     expect(url.searchParams.get("host_game")).toBe("money-change");
+    // A classic (not upgraded) host never receives the versioned difficulty or a Level.
+    expect(url.searchParams.get("difficulty")).toBeNull();
+    expect(url.searchParams.get("level")).toBeNull();
     expect(isGameRelativeHref(game, "/money-change?band=4&s=42")).toBe(true);
     expect(isGameRelativeHref(game, "/ticket-machine?band=4&s=42")).toBe(false);
     expect(hubPlayableGames({ ...m, registry: { ...m.registry, games: {} } }, 4)).toEqual([]);

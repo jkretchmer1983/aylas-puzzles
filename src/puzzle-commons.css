@@ -308,3 +308,37 @@
   .commons-hero h1 { font-size: calc(7.3px + 4.26vw); line-height: 1.05; }
   .commons-tagline { max-width: 45vw; font-size: calc(3.6px + 2.13vw); line-height: 1.25; }
 }
+
+/* ---------- Levels 1–10: the same tactile pills and rail. Ten numbered tabs only where they fit (wide,
+   tall landscape); phones, short landscape and narrow docks use the compact two-column dropdown. ---------- */
+.commons-age-tabs.commons-level-tabs { grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 6px; }
+.commons-age-quick-tabs.commons-level-quick-tabs { grid-template-columns: repeat(10, minmax(0, 1fr)); }
+.commons-level-quick-label { flex: 0 0 auto; margin-right: 12px; }
+@container commons-dock (max-width: 699px) {
+  .commons-level-tabs { display: none; }
+  .commons-age-dock .commons-age-select { display: flex; }
+  .commons-age-main > h2 { display: block; }
+}
+@container commons-quick (max-width: 759px) {
+  .commons-level-quick-tabs, .commons-level-quick-label { display: none; }
+  .commons-age-quick .commons-age-select { display: flex; flex: 1 1 auto; justify-content: space-between; }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  .commons-level-tabs, .commons-level-quick-tabs, .commons-level-quick-label { display: none; }
+  .commons-age-dock .commons-age-select, .commons-age-quick .commons-age-select { display: flex; }
+  .commons-age-quick .commons-age-select { flex: 1 1 auto; justify-content: space-between; }
+  .commons-age-main > h2 { display: block; }
+}
+@media (orientation: portrait) { .commons-level-quick-label { display: none; } }
+.commons-age-select-list.commons-level-list { grid-template-columns: repeat(2, minmax(0, 1fr)); width: min(300px, calc(100vw - 24px)); max-height: min(340px, 60dvh); overflow-y: auto; overscroll-behavior: contain; }
+.commons-level-list .commons-age-option { gap: 8px; min-height: 46px; padding: 4px 12px; font-size: 17px; }
+/* Narrow portrait phones: "Choose your level" + "Level 10" share one row without overflowing the rail. */
+@media (orientation: portrait) and (max-width: 400px) {
+  .commons-age-main > h2 { font-size: 18px; }
+  .commons-age-select-label { font-size: 17px; }
+  .puzzle-commons .commons-age-select-field { min-width: 150px; padding-left: 16px; }
+}
+/* Short landscape phones: the open level list stays inside the viewport and scrolls within itself. */
+@media (max-height: 540px) and (orientation: landscape) {
+  .commons-age-select-list.commons-level-list { max-height: max(140px, calc(100dvh - 250px)); }
+}

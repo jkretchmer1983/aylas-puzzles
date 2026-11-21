@@ -3,11 +3,12 @@ import { useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, RotateCcw } from "lucide-react";
 import { getCurrentCatalog, getCurrentRegistry, getManifestStatus, refreshCatalog, useCatalog, useRegistry } from "@/lib/catalog-store";
 import { sessionTargets, type SessionTarget } from "./eligibility";
-import { buildLaunchUrl, makeMessage, parseChildMessage, randomToken, type HostIdentity, type ParentMessageType } from "./protocol";
+import { buildLaunchUrl, hrefLevel, makeMessage, parseChildMessage, randomToken, type HostIdentity, type ParentMessageType } from "./protocol";
 import { publicGameById } from "./public-games";
-import { onlyCurrentEligible, promoteNext, reserveNext, revalidateSession, standaloneSession, startSession, stepNext, stepPrevious, takeForward, withCurrentHref, type HubSession, type SessionInstance, type SessionMode, type StepDirection } from "./session-queue";
+import { levelFor, onlyCurrentEligible, promoteNext, reserveNext, revalidateSession, standaloneSession, startSession, stepNext, stepPrevious, takeForward, withCurrentHref, type HubSession, type SessionInstance, type SessionMode, type StepDirection } from "./session-queue";
 import { consumeStepIntent, readHubSession, saveHubSession, saveStepIntent } from "./session-store";
-import { bandById } from "@/lib/public-catalog";
+import { DIFFICULTY_V2, legacyBandFor, levelToLegacyBand } from "@/lib/levels";
+import { readLevelPrefs, recordGameLevel } from "@/lib/level-prefs";
 import { fetchHostRelease, refreshReservedInstance } from './release-check';
 import { hasCompactSlowRecovery, hasPublishedChildLoader } from './loader-capabilities';
 import { REVIEW_RELEASE_UNVERIFIED, reviewTargets } from './review-origins';
@@ -27,18 +28,17 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | undefined>
   return Promise.race([promise, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), ms))]);
 }
 
-const onlyOneCopy = (band: number) => {
-  const range = bandById(band);
-  return `This is the only adventure ready for ages ${range.min}–${range.max} right now. Use New inside the game for another puzzle.`;
-};
+const ONLY_ONE_COPY = "This is the only adventure ready right now. Use New inside the game for another puzzle.";
 
 type StandaloneStep = { gameId: string; step: StepDirection };
 
 /**
  * review: the opt-in PRIVATE review harness (/review). Same shell, identity, readiness, release check and
  * two-frame limit; only the child origins come from review-origins.ts, and only on a private QA hub origin.
+ * level: the hub Level (1–10) chosen explicitly on the menu; fresh games launch at it (or at the level that
+ * game itself reported this session); restored games keep their exact saved location.
  */
-export function SessionShell({ band, mode, gameId, step, review = false }: { band: number; mode: SessionMode; gameId?: string | undefined; step?: StandaloneStep | undefined; review?: boolean }) {
+export function SessionShell({ level, mode, gameId, step, review = false }: { level: number; mode: SessionMode; gameId?: string | undefined; step?: StandaloneStep | undefined; review?: boolean }) {
   const navigate = useNavigate();
   const catalog = useCatalog();
   const registry = useRegistry();
@@ -60,16 +60,16 @@ export function SessionShell({ band, mode, gameId, step, review = false }: { ban
   }, [review]);
 
   const scoped = useCallback((real: SessionTarget[]) => review ? reviewTargets(real, window.location.origin) ?? [] : real, [review]);
-  const targetsNow = useCallback((): SessionTarget[] => scoped(sessionTargets(getCurrentCatalog(), getCurrentRegistry(), band, window.location.origin)), [band, scoped]);
-  const targets = useMemo(() => typeof window === "undefined" ? [] : scoped(sessionTargets(catalog, registry, band, window.location.origin)), [catalog, registry, band, scoped]);
+  const targetsNow = useCallback((): SessionTarget[] => scoped(sessionTargets(getCurrentCatalog(), getCurrentRegistry(), window.location.origin)), [scoped]);
+  const targets = useMemo(() => typeof window === "undefined" ? [] : scoped(sessionTargets(catalog, registry, window.location.origin)), [catalog, registry, scoped]);
   // Private previews are auth-walled: in review only, an unreadable version endpoint is recorded as unverified.
   const releaseOf = useCallback((origin: string, id: string) => review ? fetchHostRelease(origin, id).catch(() => REVIEW_RELEASE_UNVERIFIED) : fetchHostRelease(origin, id), [review]);
 
   const backToMenu = useCallback(() => {
     setSession(null);
-    if (review) void navigate({ to: "/review", search: { band } });
-    else void navigate({ to: "/", search: { band } });
-  }, [band, navigate, review, setSession]);
+    if (review) void navigate({ to: "/review", search: { difficulty: DIFFICULTY_V2, level } });
+    else void navigate({ to: "/", search: { difficulty: DIFFICULTY_V2, level } });
+  }, [level, navigate, review, setSession]);
 
   // A standalone host's arrow: record it, clean the address bar at once, consume it once below.
   const stepRef = useRef(step);
@@ -77,9 +77,9 @@ export function SessionShell({ band, mode, gameId, step, review = false }: { ban
     const pending = stepRef.current;
     if (!pending) return;
     stepRef.current = undefined;
-    saveStepIntent({ band, ...pending });
-    void navigate({ to: "/session", search: { band, mode: "all" }, replace: true });
-  }, [band, navigate]);
+    saveStepIntent({ level, ...pending });
+    void navigate({ to: "/session", search: { difficulty: DIFFICULTY_V2, level, mode: "all" }, replace: true });
+  }, [level, navigate]);
 
   // Start or restore (refresh keeps the current instance and the already-reserved next one).
   useEffect(() => {
@@ -88,11 +88,12 @@ export function SessionShell({ band, mode, gameId, step, review = false }: { ban
       if (cancelled) return;
       const eligible = targetsNow();
       const saved = readHubSession(review);
-      const intent = mode === "all" && !review ? consumeStepIntent(band) : null;
+      const intent = mode === "all" && !review ? consumeStepIntent(level) : null;
+      const remembered = readLevelPrefs(review)?.games;
       if (intent) {
         // Relative to the standalone game; reuse this tab's history when it was already playing that game.
-        const own = saved && saved.band === band && saved.current?.gameId === intent.gameId ? { ...saved, mode: "all" as const } : null;
-        const from = own ?? standaloneSession(band, eligible, intent.gameId);
+        const own = saved && saved.level === level && saved.current?.gameId === intent.gameId ? { ...saved, mode: "all" as const } : null;
+        const from = own ?? standaloneSession(level, eligible, intent.gameId, Math.random, remembered);
         const moved = intent.step === "next" ? stepNext(from, eligible) : stepPrevious(from, eligible);
         if (!moved) { setSession(null); setStatus(eligible.length ? "only-one" : "empty"); return; }
         const { gameId: _single, ...rest } = moved;
@@ -100,35 +101,39 @@ export function SessionShell({ band, mode, gameId, step, review = false }: { ban
         setStatus("starting");
         return;
       }
-      const matches = saved && saved.band === band && saved.mode === mode && (mode === "all" || saved.gameId === gameId);
+      const matches = saved && saved.level === level && saved.mode === mode && (mode === "all" || saved.gameId === gameId);
       const restored = matches ? revalidateSession(saved, eligible) : null;
-      const next = restored ?? startSession(band, mode, eligible, gameId);
+      const next = restored ?? startSession(level, mode, eligible, gameId, Math.random, remembered);
       if (!next) { setSession(null); setStatus("empty"); return; }
       setSession(next);
       setStatus("starting");
     });
     return () => { cancelled = true; };
-  }, [band, mode, gameId, review, targetsNow, setSession]);
+  }, [level, mode, gameId, review, targetsNow, setSession]);
 
-  const originFor = useCallback((instance: SessionInstance) => targetsNow().find((t) => t.gameId === instance.gameId)?.origin
-    ?? targets.find((t) => t.gameId === instance.gameId)?.origin, [targets, targetsNow]);
+  const targetFor = useCallback((instance: SessionInstance) => targetsNow().find((t) => t.gameId === instance.gameId)
+    ?? targets.find((t) => t.gameId === instance.gameId), [targets, targetsNow]);
 
   /** Fixed per instance: the iframe document is never reloaded when it moves from hidden to visible. */
   const frameFor = useCallback((instance: SessionInstance, role: "current" | "reserved"): Frame | null => {
     const existing = frames.current.get(instance.instanceId);
     if (existing) return existing;
     const game = publicGameById(instance.gameId);
-    const origin = originFor(instance);
+    const target = targetFor(instance);
     const s = sessionRef.current;
-    if (!game || !origin || !s) return null;
+    if (!game || !target || !s) return null;
+    const origin = target.origin;
     const identity: HostIdentity = { session: s.id, nonce: randomToken(16), gameId: game.gameId };
-    const src = buildLaunchUrl({ origin, game, band, identity, phase: role === "current" ? "active" : "prepare", seed: instance.seed, ...(instance.href ? { resumeHref: instance.href } : {}) });
+    // Fresh launch: the instance's own Level; the host gate's compatibility band comes from live dashboard ages.
+    const launchLevel = instance.level ?? levelFor(s, game.gameId);
+    const band = legacyBandFor(target.bands, launchLevel) ?? levelToLegacyBand(launchLevel);
+    const src = buildLaunchUrl({ origin, game, band, level: launchLevel, levelsV2: target.levelsV2, identity, phase: role === "current" ? "active" : "prepare", seed: instance.seed, ...(instance.href ? { resumeHref: instance.href } : {}) });
     // Capture the public version as this document begins loading; a failed check cannot reuse it.
     const version = releaseOf(origin, instance.gameId).catch(() => '');
     const frame: Frame = { identity, origin, src, hello: false, ready: false, version };
     frames.current.set(instance.instanceId, frame);
     return frame;
-  }, [band, originFor, releaseOf]);
+  }, [targetFor, releaseOf]);
 
   const send = useCallback((instanceId: string, type: ParentMessageType) => {
     const frame = frames.current.get(instanceId);
@@ -177,10 +182,10 @@ export function SessionShell({ band, mode, gameId, step, review = false }: { ban
       if (sessionRef.current !== current) return;
       const eligible = targetsNow();
       if (!eligible.length) { backToMenu(); return; }
-      if (onlyCurrentEligible(current, eligible)) { setNextError(undefined); setNotice(onlyOneCopy(band)); return; }
+      if (onlyCurrentEligible(current, eligible)) { setNextError(undefined); setNotice(ONLY_ONE_COPY); return; }
       if (direction === "previous") {
         const moved = stepPrevious(current, eligible);
-        if (!moved) { setNotice(onlyOneCopy(band)); return; }
+        if (!moved) { setNotice(ONLY_ONE_COPY); return; }
         await restoreVerified(current, moved, eligible);
         return;
       }
@@ -188,7 +193,7 @@ export function SessionShell({ band, mode, gameId, step, review = false }: { ban
       if (restored) { await restoreVerified(current, restored, eligible); return; }
       let checked = reserveNext(current, eligible);
       const reserved = checked.reserved;
-      if (!reserved) { setNotice(onlyOneCopy(band)); return; }
+      if (!reserved) { setNotice(ONLY_ONE_COPY); return; }
       const target = eligible.find((item) => item.gameId === reserved.gameId);
       if (!target) { backToMenu(); return; }
       const frame = frames.current.get(reserved.instanceId);
@@ -206,14 +211,14 @@ export function SessionShell({ band, mode, gameId, step, review = false }: { ban
         checked = { ...checked, reserved: { ...reserved, releaseId: latest } };
       }
       const promoted = promoteNext(checked, eligible);
-      if (!promoted) { setNotice(onlyOneCopy(band)); return; }
+      if (!promoted) { setNotice(ONLY_ONE_COPY); return; }
       switchTo(current, promoted);
     } catch {
       if (sessionRef.current === current) setNextError('Could not verify the next adventure’s availability or version. Your current puzzle is safe. Tap Retry to try again.');
     } finally {
       busy.current = false;
     }
-  }, [backToMenu, band, releaseOf, restoreVerified, send, switchTo, targetsNow]);
+  }, [backToMenu, releaseOf, restoreVerified, send, switchTo, targetsNow]);
 
   // Child → parent messages: exact iframe window AND exact registered origin AND exact identity.
   useEffect(() => {
@@ -226,7 +231,12 @@ export function SessionShell({ band, mode, gameId, step, review = false }: { ban
         const isCurrent = s?.current?.instanceId === instanceId;
         if (message.type === "hello") { frame.hello = true; send(instanceId, isCurrent ? "activate" : "prepare"); }
         else if (message.type === "ready") { frame.ready = true; setReadyTick((n) => n + 1); }
-        else if (message.type === "location" && message.href && s) setSession(withCurrentHref(s, instanceId, message.href));
+        else if (message.type === "location" && message.href && s) {
+          // Only the visible game's own v2 report updates its level; hidden preloads stay silent.
+          const reported = isCurrent ? hrefLevel(message.href) : undefined;
+          setSession(withCurrentHref(s, instanceId, message.href, reported));
+          if (reported !== undefined) recordGameLevel(frame.identity.gameId, reported, review);
+        }
         // Directional games (supportsTypeNavigation, e.g. water) send their Previous as `next` with direction -1.
         else if (message.type === "next" && isCurrent) void goStep(message.direction === -1 ? "previous" : "next");
         else if (message.type === "previous" && isCurrent) void goStep("previous");
@@ -236,7 +246,7 @@ export function SessionShell({ band, mode, gameId, step, review = false }: { ban
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [backToMenu, goStep, send, setSession]);
+  }, [backToMenu, goStep, review, send, setSession]);
 
   // Activate the visible instance; once its real content is ready, reserve and prepare exactly one next.
   const currentId = session?.current?.instanceId;
@@ -316,9 +326,9 @@ export function SessionShell({ band, mode, gameId, step, review = false }: { ban
     </div>}
     {status !== "playing" && !childOwnsStarting && !compactSlow && <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/90 p-6" role="status" aria-live="polite">
       <div className="max-w-sm text-center text-foreground">
-        {status === "empty" ? <p className="text-lg font-semibold">No adventures are ready for this age yet.</p>
+        {status === "empty" ? <p className="text-lg font-semibold">No adventures are ready right now.</p>
           : status === "slow" ? <p className="text-lg font-semibold">This adventure is taking a while to open.</p>
-          : status === "only-one" ? <p className="text-lg font-semibold">{onlyOneCopy(band).replace(" Use New inside the game for another puzzle.", "")}</p>
+          : status === "only-one" ? <p className="text-lg font-semibold">{ONLY_ONE_COPY.replace(" Use New inside the game for another puzzle.", "")}</p>
           : <p className="text-lg font-semibold">Opening your adventure…</p>}
         {status !== "starting" && <div className="mt-4 flex flex-wrap justify-center gap-3">
           {status === "only-one" && typeof window !== "undefined" && window.history.length > 1 && <button type="button" onClick={() => window.history.back()} className="inline-flex min-h-12 items-center gap-2 rounded-full bg-primary px-5 font-semibold text-primary-foreground"><ArrowLeft className="h-5 w-5" aria-hidden="true" />Back to my puzzle</button>}

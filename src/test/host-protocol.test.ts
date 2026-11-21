@@ -48,19 +48,19 @@ describe("hub ⇄ game protocol", () => {
     expect(isGameRelativeHref(sudoku, "/play?lv=2")).toBe(false);
     expect(parseChildMessage(makeMessage("location", id, { href: "/robot?band=4&s=7&lvl=3" }), id)?.href).toBe("/robot?band=4&s=7&lvl=2");
     // A stored legacy level-3 location resumes at level 2 on the registered origin.
-    const resumed = new URL(buildLaunchUrl({ origin: "https://robot.example.app", game: robot, band: 4, identity: id, phase: "active", seed: 1, resumeHref: "/robot?band=4&s=7&l=3" }));
+    const resumed = new URL(buildLaunchUrl({ origin: "https://robot.example.app", game: robot, band: 4, level: 6, levelsV2: false, identity: id, phase: "active", seed: 1, resumeHref: "/robot?band=4&s=7&l=3" }));
     expect(resumed.origin).toBe("https://robot.example.app");
     expect(resumed.searchParams.get("l")).toBe("2");
     expect(resumed.searchParams.get("s")).toBe("7");
     // An unsafe stored href never becomes the base; the fixed fresh launch is used instead.
-    const unsafe = new URL(buildLaunchUrl({ origin: "https://sudoku.example.app", game: sudoku, band: 3, identity: { ...id, gameId: "sudoku" }, phase: "active", seed: 9, resumeHref: "/play?t=pattern&lvl=2" }));
+    const unsafe = new URL(buildLaunchUrl({ origin: "https://sudoku.example.app", game: sudoku, band: 3, level: 5, levelsV2: false, identity: { ...id, gameId: "sudoku" }, phase: "active", seed: 9, resumeHref: "/play?t=pattern&lvl=2" }));
     expect(unsafe.searchParams.get("t")).toBe("sudoku");
     expect(unsafe.searchParams.get("lvl")).toBeNull();
   });
 
   it("launch URLs use only the registered origin, fixed path, band, a fresh seed and the identity", () => {
     const sudoku = publicGameById("sudoku")!;
-    const url = new URL(buildLaunchUrl({ origin: "https://sudoku.example.app", game: sudoku, band: 3, identity: { ...id, gameId: "sudoku" }, phase: "prepare", seed: 42 }));
+    const url = new URL(buildLaunchUrl({ origin: "https://sudoku.example.app", game: sudoku, band: 3, level: 5, levelsV2: false, identity: { ...id, gameId: "sudoku" }, phase: "prepare", seed: 42 }));
     expect(url.origin).toBe("https://sudoku.example.app");
     expect(url.pathname).toBe("/play");
     expect(Object.fromEntries(url.searchParams)).toEqual({ t: "sudoku", band: "3", s: "42", from: "commons", host_session: id.session, host_nonce: id.nonce, host_game: "sudoku", host_phase: "prepare" });

@@ -3,6 +3,7 @@ import { BANDS } from "@/gen/bands";
 import snapshotJson from "@/lib/catalog-snapshot.json";
 import { CATALOG_THUMBNAILS } from "@/lib/catalog-thumbnails";
 import { installedAdapterForBand } from "@/lib/game-adapters";
+import { legacyBandFor } from "@/lib/levels";
 
 /** Catalog release status. Only `available` can ever unlock an installed adapter. */
 export const CATALOG_RELEASES = ["available", "coming-soon", "withdrawn"] as const;
@@ -142,4 +143,29 @@ export function playableGamesForBand(catalog: PublicCatalog, bandId: number, res
 /** Template IDs /play, Next and Play All may launch for this band under the current catalog. */
 export function playableTemplateIds(catalog: PublicCatalog, bandId: number): string[] {
   return playableGamesForBand(catalog, bandId).flatMap((game) => game.adapter ? [game.adapter.templateId] : []);
+}
+
+/** App age bands (1–6) a record's live dashboard ages cover. */
+export function recordBands(record: Pick<PublicCatalogRecord, "minAge" | "maxAge">): number[] {
+  return PUBLIC_BANDS.filter((band) => band.id >= 1 && band.id <= 6 && recordSupportsBand(record, band)).map((band) => band.id);
+}
+
+/**
+ * Level menu: EVERY non-hidden record with a thumbnail, independent of age. Playability is unchanged (the
+ * role resolver: release + registry/adapters), checked at the compatibility band the selected Level maps to
+ * within the record's live dashboard ages. A record covering no app band is never playable.
+ */
+export function gamesForLevel(catalog: PublicCatalog, level: number, resolveAdapter: AdapterResolver = installedResolver): CatalogGame[] {
+  return catalog.records
+    .filter((record) => !record.hidden)
+    .map((record) => {
+      const band = legacyBandFor(recordBands(record), level);
+      return { ...record, thumbnailUrl: resolveThumbnail(record.thumbnail), adapter: band === undefined ? undefined : resolveAdapter(record, band) };
+    })
+    .filter((record) => record.thumbnailUrl.length > 0)
+    .sort((a, b) => Number(Boolean(b.adapter)) - Number(Boolean(a.adapter)));
+}
+
+export function playableGamesForLevel(catalog: PublicCatalog, level: number, resolveAdapter: AdapterResolver = installedResolver) {
+  return gamesForLevel(catalog, level, resolveAdapter).filter((game) => game.adapter !== undefined);
 }

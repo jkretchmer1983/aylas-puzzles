@@ -1,0 +1,56 @@
+{
+  "marker": "ayla-hub-levels-integration",
+  "difficultyVersion": "v2",
+  "levels": {
+    "min": 1,
+    "max": 10,
+    "query": "difficulty=v2&level=N"
+  },
+  "sourceProject": "0a7ba2f9-7210-4e52-9220-51a3c422ad05",
+  "sourceBranch": "redesign/forest-sudoku-interface",
+  "sourceBaseSha": "113f8b3ef65420ed7acde61da00677df3898b999",
+  "referenceRemix": {
+    "project": "457e67a9-dd61-4a40-b671-651a57e74eac",
+    "sha": "0f8399aad918dfd96ca43c3c26e2a4aa4cf81f7b",
+    "use": "core changes ported; private review origins, direct-tab fallback and re-hosted asset URLs excluded"
+  },
+  "upgradedGameIds": [
+    "sudoku",
+    "take",
+    "ordering",
+    "radio",
+    "seaside",
+    "airship",
+    "money-change",
+    "trains",
+    "robot",
+    "curiosity",
+    "sofa",
+    "water",
+    "seating",
+    "ticket"
+  ],
+  "releaseDestinations": "approved live registry entries (exact origin + releaseId from /api/manifest); unchanged by this build",
+  "productionRoutes": [
+    "/?difficulty=v2&level=N",
+    "/session?difficulty=v2&level=N&mode=single&game=<gameId>",
+    "/session?difficulty=v2&level=N&mode=all",
+    "/session?difficulty=v2&level=N&mode=all&game=<gameId>&step=next|previous"
+  ],
+  "legacy": "band links, saved age choice and v1 sessions migrate via fixed band->Level table; unversioned child level keys keep 1-2 meaning",
+  "publishGate": "do not publish until all 14 upgraded child hosts are deployed and verified and the manifest is updated",
+  "checks": {
+    "unitTests": "20 files / 190 tests passed (vitest, jsdom), incl. levels-hub, levels-session-shell, levels-production-rollout",
+    "typecheck": "passed",
+    "previewBuild": "build OK",
+    "browserMenu": "Chromium 390x844, 844x390, 820x1180, 1180x820: 14 playable cards all 'Levels 1-10', no age text, selector has all 10 levels (tabs on iPad landscape, two-column dropdown elsewhere), 0px horizontal overflow, choice saved",
+    "browserQueries": "/?band=3 -> level=5, /?band=6 -> level=10; level=5.0, 05, 11, difficulty=v3, unversioned level=3 and repeated level all fall back to the saved Level",
+    "browserSessionStubbed": "Cross-origin STUB children at the 14 registered origins (Playwright-served pages, not the real games), 390x844 and 1180x820: Level 10 launch unclamped, prepared hidden frame in prepare phase, New keeps same document and records level 10, invalid/foreign location reports rejected, Next promotes prepared frame, Previous replays exact saved board (s=999, level=10) in a fresh document, refresh resumes same instance, Back returns to /?difficulty=v2&level=10, Play all at Level 3, legacy /session?band=4 -> level 6, standalone step consumed once"
+  },
+  "limits": [
+    "Child games were stubbed; no real upgraded child host was exercised through this hub",
+    "Records whose dashboard ages cover no app band (ages 4-10) are not launchable",
+    "No physical iPhone/iPad or Safari check",
+    "Not published; publish only after all 14 child hosts are deployed/verified and the manifest is updated"
+  ]
+}

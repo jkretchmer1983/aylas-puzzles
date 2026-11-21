@@ -1,38 +1,46 @@
-const BAND_KEY = "ayla-commons-band-v1";
-const RETURN_KEY = "ayla-commons-return-v1";
+import { isLevel, isLegacyBand, legacyBandToLevel } from "@/lib/levels";
 
-export function readPreferredBand(): number | undefined {
-  if (typeof window === "undefined") return undefined;
-  try {
-    const band = Number(localStorage.getItem(BAND_KEY));
-    return Number.isInteger(band) && band >= 1 && band <= 6 ? band : undefined;
-  } catch {
-    return undefined;
-  }
-}
+/**
+ * Menu return-from-game state (sessionStorage, consumed once). v2 keys by Level; a pending v1 entry
+ * (legacy age band) is migrated through the fixed band → Level table.
+ */
+const RETURN_KEY = "ayla-commons-return-v2";
+const LEGACY_RETURN_KEY = "ayla-commons-return-v1";
 
-export function savePreferredBand(band: number) {
-  if (typeof window === "undefined" || !Number.isInteger(band) || band < 1 || band > 6) return;
-  try { localStorage.setItem(BAND_KEY, String(band)); } catch { /* Storage is optional. */ }
-}
+/** anchor: a menu card and its viewport top when leaving, so the return lands on the same card even if images reflow. */
+export type MenuAnchor = { id: string; top: number };
+export type MenuReturnState = { level: number; scrollY: number; anchor?: MenuAnchor };
 
-export type MenuReturnState = { band: number; scrollY: number };
-
-export function saveMenuReturn(band: number, scrollY: number) {
-  if (typeof window === "undefined") return;
-  const state: MenuReturnState = { band, scrollY: Math.max(0, Math.round(scrollY)) };
+export function saveMenuReturn(level: number, scrollY: number, anchor?: MenuAnchor) {
+  if (typeof window === "undefined" || !isLevel(level)) return;
+  const state: MenuReturnState = { level, scrollY: Math.max(0, Math.round(scrollY)) };
+  if (anchor && validAnchor(anchor)) state.anchor = { id: anchor.id, top: Math.round(anchor.top) };
   try { sessionStorage.setItem(RETURN_KEY, JSON.stringify(state)); } catch { /* Storage is optional. */ }
+}
+
+function validScroll(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function validAnchor(value: unknown): value is MenuAnchor {
+  if (!value || typeof value !== "object") return false;
+  const anchor = value as Record<string, unknown>;
+  return typeof anchor.id === "string" && /^[\w-]{1,80}$/.test(anchor.id) && typeof anchor.top === "number" && Number.isFinite(anchor.top);
 }
 
 export function readMenuReturn(): MenuReturnState | undefined {
   if (typeof window === "undefined") return undefined;
   try {
     const value: unknown = JSON.parse(sessionStorage.getItem(RETURN_KEY) ?? "null");
-    if (!value || typeof value !== "object") return undefined;
-    const state = value as Record<string, unknown>;
-    if (!Number.isInteger(state.band) || Number(state.band) < 1 || Number(state.band) > 6) return undefined;
-    if (typeof state.scrollY !== "number" || !Number.isFinite(state.scrollY) || state.scrollY < 0) return undefined;
-    return { band: Number(state.band), scrollY: state.scrollY };
+    if (value && typeof value === "object") {
+      const state = value as Record<string, unknown>;
+      if (!isLevel(state.level) || !validScroll(state.scrollY)) return undefined;
+      return validAnchor(state.anchor) ? { level: state.level, scrollY: state.scrollY, anchor: { id: state.anchor.id, top: state.anchor.top } } : { level: state.level, scrollY: state.scrollY };
+    }
+    const legacy: unknown = JSON.parse(sessionStorage.getItem(LEGACY_RETURN_KEY) ?? "null");
+    if (!legacy || typeof legacy !== "object") return undefined;
+    const old = legacy as Record<string, unknown>;
+    return isLegacyBand(old.band) && validScroll(old.scrollY) ? { level: legacyBandToLevel(old.band), scrollY: old.scrollY } : undefined;
   } catch {
     return undefined;
   }
@@ -41,6 +49,6 @@ export function readMenuReturn(): MenuReturnState | undefined {
 /** Reads the return-from-game position and removes it, so it is restored at most once. */
 export function consumeMenuReturn(): MenuReturnState | undefined {
   const state = readMenuReturn();
-  try { sessionStorage.removeItem(RETURN_KEY); } catch { /* Storage is optional. */ }
+  try { sessionStorage.removeItem(RETURN_KEY); sessionStorage.removeItem(LEGACY_RETURN_KEY); } catch { /* Storage is optional. */ }
   return state;
 }

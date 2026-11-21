@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { bandById, parsePublicCatalog, isPrivateHostname, recordSupportsBand, type PublicCatalog, type PublicCatalogRecord } from "@/lib/public-catalog";
+import { PUBLIC_BANDS, bandById, parsePublicCatalog, isPrivateHostname, recordSupportsBand, type PublicCatalog, type PublicCatalogRecord } from "@/lib/public-catalog";
 import { gameSupportsBand, publicGameByCatalogId, type PublicGame } from "./public-games";
 
 /**
@@ -77,6 +77,28 @@ export function hubPlayableGames(manifest: ReleaseManifest, band: number): HubGa
     const entry = manifest.registry.games[record.id];
     if (!game || !entry || record.release !== "available" || !visibleForBand(record, game, band)) return [];
     return [{ game, record, origin: entry.url, releaseId: entry.releaseId }];
+  });
+}
+
+/** App age bands (1–6) a record's live dashboard ages cover; the compatibility band is chosen among these. */
+export function supportedBands(record: Pick<PublicCatalogRecord, "minAge" | "maxAge">, game: PublicGame): number[] {
+  return PUBLIC_BANDS.filter((band) => band.id >= 1 && band.id <= 6 && gameSupportsBand(game, band.id) && recordSupportsBand(record, band)).map((band) => band.id);
+}
+
+export type HubLaunchable = HubGame & { bands: number[] };
+
+/**
+ * Level-based hub eligibility, independent of the visitor's age: available release + registered host +
+ * not hidden, exactly as before. The live dashboard ages only choose the compatibility band the game's own
+ * host gate checks, so a record must cover at least one app band.
+ */
+export function hubLaunchableGames(manifest: ReleaseManifest): HubLaunchable[] {
+  return manifest.catalog.records.flatMap((record) => {
+    const game = publicGameByCatalogId(record.id);
+    const entry = manifest.registry.games[record.id];
+    if (!game || !entry || record.release !== "available" || record.hidden) return [];
+    const bands = supportedBands(record, game);
+    return bands.length ? [{ game, record, origin: entry.url, releaseId: entry.releaseId, bands }] : [];
   });
 }
 

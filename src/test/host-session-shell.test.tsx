@@ -6,7 +6,7 @@ import type { HubSession } from '@/host/session-queue';
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(), refresh: vi.fn(), release: vi.fn(), save: vi.fn(), saveIntent: vi.fn(),
-  status: 'fresh', saved: null as HubSession | null, intent: null as null | { band: number; gameId: string; step: 'next' | 'previous' },
+  status: 'fresh', saved: null as HubSession | null, intent: null as null | { level: number; gameId: string; step: 'next' | 'previous' },
   targets: [{ gameId: 'sofa', releaseId: 'registry-1', origin: 'https://sofa-host.lovable.app' }, { gameId: 'robot', releaseId: 'registry-1', origin: 'https://robot-host.lovable.app' }],
 }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => mocks.navigate }));
@@ -14,7 +14,8 @@ vi.mock('@/lib/catalog-store', () => ({
   useCatalog: () => null, useRegistry: () => null, getCurrentCatalog: () => null, getCurrentRegistry: () => null,
   refreshCatalog: () => mocks.refresh(), getManifestStatus: () => mocks.status,
 }));
-vi.mock('@/host/eligibility', () => ({ sessionTargets: () => mocks.targets }));
+// Targets default to every app band and classic difficulty unless a test says otherwise.
+vi.mock('@/host/eligibility', () => ({ sessionTargets: () => mocks.targets.map((t) => ({ bands: [1, 2, 3, 4, 5, 6], levelsV2: false, ...t })) }));
 vi.mock('@/host/session-store', () => ({
   readHubSession: () => mocks.saved, saveHubSession: (s: HubSession) => mocks.save(s),
   saveStepIntent: (i: unknown) => mocks.saveIntent(i),
@@ -49,7 +50,7 @@ function latestSession(): HubSession {
   return session;
 }
 async function prepare(mode: 'single' | 'all' = 'single') {
-  render(<SessionShell band={4} mode={mode} gameId={mode === 'single' ? 'sofa' : undefined} />);
+  render(<SessionShell level={6} mode={mode} gameId={mode === 'single' ? 'sofa' : undefined} />);
   await waitFor(() => expect(frames()).toHaveLength(1));
   const current = visible();
   message(current, 'hello');
@@ -73,7 +74,7 @@ describe('published child loader ownership', () => {
     const other = gameId === 'sofa' ? 'robot' : 'sofa';
     mocks.targets = [{ gameId, releaseId: 'registry-1', origin: `https://${gameId}-host.lovable.app` }, { gameId: other, releaseId: 'registry-1', origin: `https://${other}-host.lovable.app` }];
     vi.useFakeTimers();
-    render(<SessionShell band={4} mode="single" gameId={gameId} />);
+    render(<SessionShell level={6} mode="single" gameId={gameId} />);
     await act(async () => { await Promise.resolve(); });
     expect(frames()).toHaveLength(1);
     const current = visible();
@@ -99,7 +100,7 @@ describe('published child loader ownership', () => {
     mocks.targets = [{ gameId: 'money-change', releaseId: 'registry-1', origin: 'https://till-host.lovable.app' }, { gameId: 'sofa', releaseId: 'registry-1', origin: 'https://sofa-host.lovable.app' }];
     vi.useFakeTimers();
     try {
-      render(<SessionShell band={3} mode="single" gameId="money-change" />);
+      render(<SessionShell level={5} mode="single" gameId="money-change" />);
       await act(async () => { await Promise.resolve(); });
       const current = visible();
       message(current, 'hello');
@@ -139,11 +140,11 @@ describe('published child loader ownership', () => {
     mocks.targets = [{ gameId: 'money-change', releaseId: 'registry-1', origin: 'https://till-host.lovable.app' }];
     vi.useFakeTimers();
     try {
-      render(<SessionShell band={3} mode="single" gameId="money-change" />);
+      render(<SessionShell level={5} mode="single" gameId="money-change" />);
       await act(async () => { await Promise.resolve(); });
       await act(async () => { vi.advanceTimersByTime(20_000); });
       act(() => screen.getByRole('button', { name: 'All games' }).click());
-      expect(mocks.navigate).toHaveBeenCalledWith({ to: '/', search: { band: 3 } });
+      expect(mocks.navigate).toHaveBeenCalledWith({ to: '/', search: { difficulty: 'v2', level: 5 } });
     } finally { vi.useRealTimers(); }
   });
 
@@ -151,7 +152,7 @@ describe('published child loader ownership', () => {
     mocks.targets = [{ gameId, releaseId: 'registry-1', origin: `https://${gameId}-host.lovable.app` }];
     vi.useFakeTimers();
     try {
-      render(<SessionShell band={4} mode="single" gameId={gameId} />);
+      render(<SessionShell level={6} mode="single" gameId={gameId} />);
       await act(async () => { await Promise.resolve(); });
       await act(async () => { vi.advanceTimersByTime(20_000); });
       const cover = screen.getByRole('status');
@@ -163,7 +164,7 @@ describe('published child loader ownership', () => {
 
   it.each(['sudoku'])('%s retains normal hub startup without approved child-loader capability', async (gameId) => {
     mocks.targets = [{ gameId, releaseId: 'registry-1', origin: `https://${gameId}-host.lovable.app` }];
-    render(<SessionShell band={4} mode="single" gameId={gameId} />);
+    render(<SessionShell level={6} mode="single" gameId={gameId} />);
     await waitFor(() => expect(frames()).toHaveLength(1));
     expect(screen.getByRole('status')).toHaveTextContent('Opening your adventure');
     expect(latestSession().reserved).toBeNull();
@@ -238,7 +239,7 @@ describe('one-tap session handover', () => {
     message(current, 'back', { source: window });
     expect(mocks.navigate).not.toHaveBeenCalled();
     message(current, 'back');
-    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/', search: { band: 4 } });
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/', search: { difficulty: 'v2', level: 6 } });
   });
 });
 describe('top Next / Previous change puzzle type', () => {
@@ -290,7 +291,7 @@ describe('top Next / Previous change puzzle type', () => {
 
   it('with only one eligible game, Next and Previous keep the same puzzle and say so', async () => {
     mocks.targets = [{ gameId: 'sofa', releaseId: 'registry-1', origin: 'https://sofa-host.lovable.app' }];
-    render(<SessionShell band={4} mode="single" gameId="sofa" />);
+    render(<SessionShell level={6} mode="single" gameId="sofa" />);
     await waitFor(() => expect(frames()).toHaveLength(1));
     const current = visible();
     message(current, 'hello');
@@ -316,10 +317,10 @@ describe('top Next / Previous change puzzle type', () => {
   });
 
   it('a standalone arrow step is recorded, the address is cleaned, and it is consumed once relative to that game', async () => {
-    mocks.intent = { band: 4, gameId: 'sofa', step: 'next' };
-    render(<SessionShell band={4} mode="all" step={{ gameId: 'sofa', step: 'next' }} />);
-    expect(mocks.saveIntent).toHaveBeenCalledWith({ band: 4, gameId: 'sofa', step: 'next' });
-    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/session', search: { band: 4, mode: 'all' }, replace: true });
+    mocks.intent = { level: 6, gameId: 'sofa', step: 'next' };
+    render(<SessionShell level={6} mode="all" step={{ gameId: 'sofa', step: 'next' }} />);
+    expect(mocks.saveIntent).toHaveBeenCalledWith({ level: 6, gameId: 'sofa', step: 'next' });
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/session', search: { difficulty: 'v2', level: 6, mode: 'all' }, replace: true });
     await waitFor(() => expect(frames()).toHaveLength(1));
     expect(latestSession().current?.gameId).toBe('robot');
     expect(latestSession().mode).toBe('all');
@@ -329,8 +330,8 @@ describe('top Next / Previous change puzzle type', () => {
 
   it('a standalone arrow with only that game eligible offers to go back instead of reshuffling it', async () => {
     mocks.targets = [{ gameId: 'sofa', releaseId: 'registry-1', origin: 'https://sofa-host.lovable.app' }];
-    mocks.intent = { band: 4, gameId: 'sofa', step: 'previous' };
-    render(<SessionShell band={4} mode="all" />);
+    mocks.intent = { level: 6, gameId: 'sofa', step: 'previous' };
+    render(<SessionShell level={6} mode="all" />);
     expect(await screen.findByText(/only adventure ready/)).toBeInTheDocument();
     expect(frames()).toHaveLength(0);
     expect(screen.getByRole('button', { name: 'All games' })).toBeInTheDocument();
@@ -407,7 +408,7 @@ describe('Previous and forward restores verify the target release first', () => 
 describe('Train /adventures level locations through the real shell', () => {
   it('stores a Train level location (legacy 3 → 2) and Previous resumes it on the fixed path after version check', async () => {
     mocks.targets = [{ gameId: 'trains', releaseId: 'registry-1', origin: 'https://trains-host.lovable.app' }, { gameId: 'sofa', releaseId: 'registry-1', origin: 'https://sofa-host.lovable.app' }];
-    render(<SessionShell band={4} mode="single" gameId="trains" />);
+    render(<SessionShell level={6} mode="single" gameId="trains" />);
     await waitFor(() => expect(frames()).toHaveLength(1));
     const train = visible();
     message(train, 'hello');
@@ -442,7 +443,7 @@ describe('Train /adventures level locations through the real shell', () => {
 describe('Train bridge 886b444 legacy location through the real shell', () => {
   it('captures the real legacy payload in history and resumes exact seed/deal/level on Previous', async () => {
     mocks.targets = [{ gameId: 'trains', releaseId: 'registry-1', origin: 'https://trains-host.lovable.app' }, { gameId: 'sofa', releaseId: 'registry-1', origin: 'https://sofa-host.lovable.app' }];
-    render(<SessionShell band={4} mode="single" gameId="trains" />);
+    render(<SessionShell level={6} mode="single" gameId="trains" />);
     await waitFor(() => expect(frames()).toHaveLength(1));
     const train = visible();
     message(train, 'hello');
@@ -482,7 +483,7 @@ describe('water directional type navigation (next with direction ±1 uses the sh
     act(() => window.dispatchEvent(new MessageEvent('message', { data: { ...makeMessage(type, identity), ...extra }, origin: url.origin, source: frame.contentWindow })));
   }
   async function startWater() {
-    render(<SessionShell band={4} mode="single" gameId="water" />);
+    render(<SessionShell level={6} mode="single" gameId="water" />);
     await waitFor(() => expect(frames()).toHaveLength(1));
     const current = visible();
     send(current, 'hello');
@@ -519,7 +520,7 @@ describe('water directional type navigation (next with direction ±1 uses the sh
     mocks.targets = [sofa, water];
     const random = vi.spyOn(Math, 'random').mockReturnValue(0);
     try {
-      render(<SessionShell band={4} mode="all" />);
+      render(<SessionShell level={6} mode="all" />);
       await waitFor(() => expect(frames()).toHaveLength(1));
       const first = visible();
       expect(new URL(first.src).origin).toBe(sofa.origin);
@@ -563,7 +564,7 @@ describe('water directional type navigation (next with direction ±1 uses the sh
 
   it('with no other eligible type: Previous and Next keep the same puzzle and say so', async () => {
     mocks.targets = [water];
-    render(<SessionShell band={4} mode="single" gameId="water" />);
+    render(<SessionShell level={6} mode="single" gameId="water" />);
     await waitFor(() => expect(frames()).toHaveLength(1));
     const current = visible();
     send(current, 'hello');

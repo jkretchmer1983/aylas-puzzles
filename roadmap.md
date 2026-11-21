@@ -1,5 +1,11 @@
 # Hub installation
 
+## Manual Levels 1–10 (original hub; integrated, NOT published — root releases after all 14 games)
+- [x] Port core Levels changes from the reviewed hub remix onto current source: Level 1–10 dock/rail/dropdown, no ages on child-facing hub, age-independent eligibility, canonical `difficulty=v2&level=N` with strict validation and legacy band/session migration, session v2 (New vs Next/Previous, Previous replay, per-game levels, prepared silent frames), saved level.
+- [x] PRODUCTION_UPGRADED_GAME_IDS = all 14 public games (registry origins unchanged); no private review origins, direct-tab fallback or foreign asset URLs ported.
+- [x] Tests (190) and browser checks; LEVELS-INTEGRATION-RELEASE.json marker.
+- [ ] Root: deploy and verify all 14 upgraded game hosts at their registered origins, update manifest, then publish this hub (blocked on child releases; publishing is root-owned).
+
 ## Water (Cloud Hired a Plumber) hub connection — draft only
 - [x] Add water allowlist entry, location fields (game/age/deal/level 1|2), own-loader capability and water-only directional type navigation with exact seats; focused tests.
 - [ ] Root: publish the water host, register it in the release service and accept/publish this draft (blocked on root deployment/registration).

@@ -34,7 +34,7 @@ describe("train host connection", () => {
     expect(card?.name).toBe("Live desk title");
     expect(card?.thumbnail).toBe(record.thumbnail);
     expect(card?.adapter?.templateId).toBe("trains");
-    expect(sessionTargets(m.catalog, m.registry, 4, "http://localhost:8080")).toEqual([{ gameId: "trains", origin, releaseId: "test-release" }]);
+    expect(sessionTargets(m.catalog, m.registry, "http://localhost:8080")).toEqual([{ gameId: "trains", origin, releaseId: "test-release", bands: [1, 2, 3, 4, 5, 6], levelsV2: true }]);
     for (const band of [1, 2, 3, 4, 5, 6]) expect(hubPlayableGames(m, band).map((item) => item.game.gameId)).toEqual(["trains"]);
     expect(hubPlayableGames(manifest({ minAge: 8 }), 4)).toEqual([]);
     expect(hubPlayableGames(manifest({ hidden: true }), 4)).toEqual([]);
@@ -43,13 +43,13 @@ describe("train host connection", () => {
   });
 
   it("launches and restores only the fixed train path with seeded preparation", () => {
-    const url = new URL(buildLaunchUrl({ origin, game: train, band: 4, identity, phase: "prepare", seed: 42 }));
+    const url = new URL(buildLaunchUrl({ origin, game: train, band: 4, level: 6, levelsV2: false, identity, phase: "prepare", seed: 42 }));
     expect(url.origin).toBe(origin);
     expect(url.pathname).toBe("/adventures");
     expect(Object.fromEntries(url.searchParams)).toEqual({ game: "trains", band: "4", seed: "42", from: "commons", host_session: identity.session, host_nonce: identity.nonce, host_game: "trains", host_phase: "prepare" });
     const href = "/adventures?game=trains&band=4&age=7&seed=42&deal=2&from=commons";
     expect(parseChildMessage(makeMessage("location", identity, { href }), identity)?.href).toBe(href);
-    const restored = new URL(buildLaunchUrl({ origin, game: train, band: 4, identity, phase: "active", seed: 99, resumeHref: href }));
+    const restored = new URL(buildLaunchUrl({ origin, game: train, band: 4, level: 6, levelsV2: false, identity, phase: "active", seed: 99, resumeHref: href }));
     expect(restored.searchParams.get("seed")).toBe("42");
     expect(restored.searchParams.get("deal")).toBe("2");
   });
@@ -60,13 +60,13 @@ describe("train host connection", () => {
       const parsed = parseChildMessage(makeMessage("location", identity, { href }), identity);
       expect(parsed?.href).toBe(href.replace(`level=${reported}`, `level=${kept}`));
       const eligible = [{ gameId: "trains", releaseId: "test-release" }];
-      const session = startSession(4, "single", eligible, "trains", () => 0.1);
+      const session = startSession(6, "single", eligible, "trains", () => 0.1);
       if (!session?.current || !parsed?.href) throw new Error("Train location rejected");
       const saved = parseStoredSession(withCurrentHref(session, session.current.instanceId, parsed.href));
       const savedHref = saved?.current?.href;
       expect(savedHref).toBe(parsed.href);
       if (!savedHref) throw new Error("Train location not saved");
-      const resumed = new URL(buildLaunchUrl({ origin, game: train, band: 4, identity, phase: "active", seed: 99, resumeHref: savedHref }));
+      const resumed = new URL(buildLaunchUrl({ origin, game: train, band: 4, level: 6, levelsV2: false, identity, phase: "active", seed: 99, resumeHref: savedHref }));
       expect(resumed.origin).toBe(origin);
       expect(resumed.pathname).toBe("/adventures");
       expect(resumed.searchParams.get("game")).toBe("trains");
@@ -121,19 +121,19 @@ describe("train host connection", () => {
   it("keeps train single routing, saved location, type-changing Next and Play all through the shared queue", () => {
     const validate = Route.options.validateSearch;
     if (typeof validate !== "function") throw new Error("Session search validator missing");
-    expect(validate({ band: 4, mode: "single", game: "trains" })).toEqual({ band: 4, mode: "single", game: "trains" });
+    expect(validate({ band: 4, mode: "single", game: "trains" })).toEqual({ difficulty: "v2", level: 6, mode: "single", game: "trains" });
     const eligible = [{ gameId: "trains", releaseId: "test-release" }, { gameId: "money-change", releaseId: "till-release" }];
-    const session = startSession(4, "single", eligible, "trains", () => 0.1);
+    const session = startSession(6, "single", eligible, "trains", () => 0.1);
     if (!session?.current) throw new Error("Train session missing");
     const href = "/adventures?game=trains&age=7&seed=42&deal=1";
     const saved = withCurrentHref(session, session.current.instanceId, href);
     expect(parseStoredSession(saved)?.current?.href).toBe(href);
     const next = promoteNext(reserveNext(saved, eligible, () => 0.2), eligible);
-    expect(next?.band).toBe(4);
+    expect(next?.level).toBe(6);
     // Top Next changes puzzle type; the train instance (with its saved location) waits in history.
     expect(next?.current?.gameId).toBe("money-change");
     expect(next?.history.at(-1)).toEqual({ ...session.current, href });
-    const all = startSession(4, "all", eligible, undefined, () => 0);
+    const all = startSession(6, "all", eligible, undefined, () => 0);
     if (!all) throw new Error("Play all missing");
     expect(all.current?.gameId).toBe("trains");
     expect(promoteNext(reserveNext(all, eligible), eligible)?.current?.gameId).toBe("money-change");

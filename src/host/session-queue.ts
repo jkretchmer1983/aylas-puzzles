@@ -1,5 +1,6 @@
 import { randomToken } from "./protocol";
 import { publicGameById } from "./public-games";
+import { isLegacyBand, isLevel, legacyBandToLevel } from "@/lib/levels";
 
 /**
  * Hub session model (pure; storage lives in session-store.ts).
@@ -11,13 +12,19 @@ import { publicGameById } from "./public-games";
  * shuffled no-repeat cycle. Previous: restore the last different game from the persisted history (same
  * instance, seed and reported location), else a fresh instance of the previous eligible type.
  * Reserving never marks a game played — only promotion/restoration does. Fresh instances get new IDs/seeds.
+ * Levels (v2): the session carries the hub Level; each fresh instance records the Level it launches with
+ * (that game's own reported level in this session, else the session Level). Restored instances keep their
+ * exact saved href (whatever level it carries). Nothing here ever raises or lowers a Level by itself.
  */
 export type SessionMode = "single" | "all";
-export type SessionInstance = { instanceId: string; gameId: string; seed: number; releaseId: string; href?: string };
+export type SessionInstance = { instanceId: string; gameId: string; seed: number; releaseId: string; href?: string; level?: number };
 export type HubSession = {
-  v: 1;
+  v: 2;
   id: string;
-  band: number;
+  /** The hub Level (1–10) this session was launched with (explicit hub choice). */
+  level: number;
+  /** Levels individual games reported themselves (difficulty=v2 locations) during this session. */
+  levels?: Record<string, number>;
   mode: SessionMode;
   /** single mode: the game the session started with. */
   gameId?: string;
@@ -44,8 +51,14 @@ export const HISTORY_LIMIT = 12;
 
 export const freshSeed = (rand: Rand = Math.random) => 1 + Math.floor(rand() * 2_000_000_000);
 
-function instance(item: Eligible, rand: Rand): SessionInstance {
-  return { instanceId: randomToken(12), gameId: item.gameId, seed: freshSeed(rand), releaseId: item.releaseId };
+function instance(item: Eligible, rand: Rand, level: number): SessionInstance {
+  return { instanceId: randomToken(12), gameId: item.gameId, seed: freshSeed(rand), releaseId: item.releaseId, level };
+}
+
+/** Level a FRESH instance of this game starts at: its own reported level in this session, else the session's. */
+export function levelFor(session: Pick<HubSession, "level" | "levels">, gameId: string): number {
+  const own = session.levels?.[gameId];
+  return isLevel(own) ? own : session.level;
 }
 
 const isEligible = (eligible: readonly Eligible[], gameId: string) => eligible.some((item) => item.gameId === gameId);
@@ -73,28 +86,44 @@ export function markSeen(seen: readonly string[], gameId: string, eligible: read
   return kept.includes(gameId) ? kept : [...kept, gameId];
 }
 
-function base(band: number, mode: SessionMode) {
-  return { v: 1 as const, id: randomToken(12), band, mode, reserved: null, seen: [] as string[], history: [] as SessionInstance[], forward: [] as SessionInstance[] };
+function base(level: number, mode: SessionMode, levels?: Record<string, number>) {
+  const own = cleanLevels(levels);
+  return { v: 2 as const, id: randomToken(12), level, mode, reserved: null, seen: [] as string[], history: [] as SessionInstance[], forward: [] as SessionInstance[], ...(own ? { levels: own } : {}) };
 }
 
-export function startSession(band: number, mode: SessionMode, eligible: readonly Eligible[], gameId?: string, rand: Rand = Math.random): HubSession | null {
+function cleanLevels(levels: Record<string, unknown> | undefined): Record<string, number> | undefined {
+  if (!levels) return undefined;
+  const out: Record<string, number> = {};
+  for (const [gameId, level] of Object.entries(levels)) if (publicGameById(gameId) && isLevel(level)) out[gameId] = level;
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * A new session at the hub Level. `levels` are per-game levels remembered on this device; in single mode the
+ * chosen game always starts at the hub Level (the visitor just picked it on the menu).
+ */
+export function startSession(level: number, mode: SessionMode, eligible: readonly Eligible[], gameId?: string, rand: Rand = Math.random, levels?: Record<string, number>): HubSession | null {
   if (mode === "single") {
     const item = eligible.find((entry) => entry.gameId === gameId);
     if (!item) return null;
-    return { ...base(band, mode), gameId: item.gameId, current: instance(item, rand), seen: [item.gameId] };
+    const start = base(level, mode, levels);
+    const own = { ...(start.levels ?? {}), [item.gameId]: level };
+    return { ...start, levels: own, gameId: item.gameId, current: instance(item, rand, level), seen: [item.gameId] };
   }
   const item = pickNextGame(eligible, [], undefined, rand);
   if (!item) return null;
-  return { ...base(band, mode), current: instance(item, rand), seen: [item.gameId] };
+  const start = base(level, mode, levels);
+  return { ...start, current: instance(item, rand, levelFor(start, item.gameId)), seen: [item.gameId] };
 }
 
 /**
  * A standalone game host's top arrow arrived (/session?mode=all&game=X&step=…): an all-mode session whose
  * current is a not-yet-loaded fresh instance of X, so the step is relative to X.
  */
-export function standaloneSession(band: number, eligible: readonly Eligible[], gameId: string, rand: Rand = Math.random): HubSession {
+export function standaloneSession(level: number, eligible: readonly Eligible[], gameId: string, rand: Rand = Math.random, levels?: Record<string, number>): HubSession {
   const item = eligible.find((entry) => entry.gameId === gameId) ?? { gameId, releaseId: "standalone" };
-  return { ...base(band, "all"), current: instance(item, rand), seen: isEligible(eligible, gameId) ? [gameId] : [] };
+  const start = base(level, "all", levels);
+  return { ...start, current: instance(item, rand, levelFor(start, gameId)), seen: isEligible(eligible, gameId) ? [gameId] : [] };
 }
 
 /** Reserve exactly one next instance of a DIFFERENT game. Idempotent: an existing valid reservation is kept. */
@@ -103,7 +132,7 @@ export function reserveNext(session: HubSession, eligible: readonly Eligible[], 
   const valid = reserved && reserved.gameId !== session.current?.gameId && isEligible(eligible, reserved.gameId);
   if (valid) return session;
   const item = pickNextGame(eligible, session.seen, session.current?.gameId, rand);
-  return { ...session, reserved: item ? instance(item, rand) : null };
+  return { ...session, reserved: item ? instance(item, rand, levelFor(session, item.gameId)) : null };
 }
 
 /** Next step 1: restore the most recent forward entry of another eligible game (stale/withdrawn ones are skipped). */
@@ -161,7 +190,7 @@ export function stepPrevious(session: HubSession, eligible: readonly Eligible[],
     if (!others.length) return null;
     const index = eligible.findIndex((item) => item.gameId === currentId);
     const before = index < 0 ? others[others.length - 1]! : eligible[(index - 1 + eligible.length) % eligible.length]!;
-    target = instance(before, rand);
+    target = instance(before, rand, levelFor(session, before.gameId));
   }
   return {
     ...session, current: target, history, forward: push(session.forward, session.current),
@@ -206,7 +235,7 @@ export function stepSessionType(session: HubSession, eligible: readonly Eligible
   let fromReserved = false;
   if (seat?.href) arriving = { ...seat, instanceId: randomToken(12), releaseId: target.releaseId };
   else if (reserved?.gameId === target.gameId) { arriving = reserved; fromReserved = true; }
-  else arriving = instance(target, rand);
+  else arriving = instance(target, rand, levelFor(session, target.gameId));
   const seats: Record<string, SessionInstance> = { ...(withSeat(session.seats, leaving) ?? {}) };
   delete seats[target.gameId];
   // A reservation of the type now playing would repeat it; it is dropped (and a fresh one reserved later).
@@ -222,8 +251,12 @@ export function revalidateSession(session: HubSession, eligible: readonly Eligib
   return ok(session.reserved) && session.reserved?.gameId !== session.current?.gameId ? session : { ...session, reserved: null };
 }
 
-export function withCurrentHref(session: HubSession, instanceId: string, href: string): HubSession {
-  if (session.current?.instanceId === instanceId) return { ...session, current: { ...session.current, href } };
+export function withCurrentHref(session: HubSession, instanceId: string, href: string, level?: number): HubSession {
+  if (session.current?.instanceId === instanceId) {
+    // The visible game's own validated v2 report updates that game's level (never the session Level).
+    const levels = isLevel(level) ? { ...(session.levels ?? {}), [session.current.gameId]: level } : session.levels;
+    return { ...session, current: { ...session.current, href }, ...(levels ? { levels } : {}) };
+  }
   if (session.reserved?.instanceId === instanceId) return { ...session, reserved: { ...session.reserved, href } };
   return session;
 }
@@ -233,8 +266,11 @@ function parseInstance(v: unknown): SessionInstance | null | undefined {
   if (!v || typeof v !== "object") return undefined;
   const i = v as Record<string, unknown>;
   if (typeof i.instanceId !== "string" || !/^[a-f0-9]{24}$/.test(i.instanceId) || typeof i.gameId !== "string" || typeof i.releaseId !== "string") return undefined;
-  if (!Number.isInteger(i.seed) || (i.href !== undefined && typeof i.href !== "string")) return undefined;
-  return { instanceId: i.instanceId, gameId: i.gameId, seed: Number(i.seed), releaseId: i.releaseId, ...(typeof i.href === "string" ? { href: i.href } : {}) };
+  if (!Number.isInteger(i.seed) || (i.href !== undefined && typeof i.href !== "string") || (i.level !== undefined && !isLevel(i.level))) return undefined;
+  return {
+    instanceId: i.instanceId, gameId: i.gameId, seed: Number(i.seed), releaseId: i.releaseId,
+    ...(typeof i.href === "string" ? { href: i.href } : {}), ...(isLevel(i.level) ? { level: i.level } : {}),
+  };
 }
 
 function parseList(v: unknown): SessionInstance[] | undefined {
@@ -244,13 +280,21 @@ function parseList(v: unknown): SessionInstance[] | undefined {
   return items.every((item): item is SessionInstance => !!item) ? items.slice(-HISTORY_LIMIT) : undefined;
 }
 
-/** Strict restore of a stored session (anything malformed is discarded). */
+/**
+ * Strict restore of a stored session (anything malformed is discarded). A v1 session (legacy age band)
+ * migrates to its Level through the fixed band → Level table; its instances and saved hrefs are kept
+ * exactly, so old boards resume as they were (their legacy level keys are never reinterpreted).
+ */
 export function parseStoredSession(value: unknown): HubSession | null {
   if (!value || typeof value !== "object") return null;
   const s = value as Record<string, unknown>;
   const current = parseInstance(s.current), reserved = parseInstance(s.reserved);
   const history = parseList(s.history), forward = parseList(s.forward);
-  if (s.v !== 1 || typeof s.id !== "string" || !Number.isInteger(s.band) || (s.mode !== "single" && s.mode !== "all")) return null;
+  if (typeof s.id !== "string" || (s.mode !== "single" && s.mode !== "all")) return null;
+  let level: number;
+  if (s.v === 2 && isLevel(s.level)) level = s.level;
+  else if (s.v === 1 && isLegacyBand(s.band)) level = legacyBandToLevel(s.band);
+  else return null;
   if (current === undefined || reserved === undefined || !Array.isArray(s.seen) || !history || !forward) return null;
   // Seats are optional; a malformed seat is dropped on its own (it never invalidates the session).
   const seats: Record<string, SessionInstance> = {};
@@ -260,9 +304,10 @@ export function parseStoredSession(value: unknown): HubSession | null {
       if (publicGameById(key) && seat && seat.gameId === key && seat.href) seats[key] = seat;
     }
   }
+  const levels = s.v === 2 && s.levels && typeof s.levels === "object" && !Array.isArray(s.levels) ? cleanLevels(s.levels as Record<string, unknown>) : undefined;
   return {
-    v: 1, id: s.id, band: Number(s.band), mode: s.mode, ...(typeof s.gameId === "string" ? { gameId: s.gameId } : {}),
+    v: 2, id: s.id, level, mode: s.mode, ...(typeof s.gameId === "string" ? { gameId: s.gameId } : {}),
     current, reserved, seen: s.seen.filter((id): id is string => typeof id === "string"), history, forward,
-    ...(Object.keys(seats).length ? { seats } : {}),
+    ...(Object.keys(seats).length ? { seats } : {}), ...(levels ? { levels } : {}),
   };
 }

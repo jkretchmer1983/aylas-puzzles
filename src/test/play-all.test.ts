@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { dealPlayAllGame, playAllNote, readPlayAllDeck, resumePlayAllGame } from "@/lib/play-all";
-import { readMenuReturn, readPreferredBand, saveMenuReturn, savePreferredBand } from "@/lib/menu-state";
+import { consumeMenuReturn, readMenuReturn, saveMenuReturn } from "@/lib/menu-state";
+import { readSelectedLevel, saveSelectedLevel } from "@/lib/level-prefs";
 
 beforeEach(() => { localStorage.clear(); sessionStorage.clear(); });
 
@@ -31,27 +32,33 @@ describe("Play All deck", () => {
 });
 
 describe("Puzzle Commons device state", () => {
-  it("persists the selected band and menu scroll", () => {
-    savePreferredBand(4);
-    saveMenuReturn(4, 827.6);
-    expect(readPreferredBand()).toBe(4);
-    expect(readMenuReturn()).toEqual({ band: 4, scrollY: 828 });
+  it("persists the selected Level and menu scroll (consumed once)", () => {
+    saveSelectedLevel(10);
+    saveMenuReturn(10, 827.6);
+    expect(readSelectedLevel()).toBe(10);
+    expect(readMenuReturn()).toEqual({ level: 10, scrollY: 828 });
+    expect(consumeMenuReturn()).toEqual({ level: 10, scrollY: 828 });
+    expect(consumeMenuReturn()).toBeUndefined();
   });
 
-  it("ignores invalid saved values", () => {
-    savePreferredBand(0);
-    expect(readPreferredBand()).toBeUndefined();
+  it("ignores invalid saved values and migrates a pending legacy age return", () => {
+    saveSelectedLevel(0);
+    saveSelectedLevel(11);
+    expect(readSelectedLevel()).toBe(1);
     sessionStorage.setItem("ayla-commons-return-v1", JSON.stringify({ band: 9, scrollY: -4 }));
     expect(readMenuReturn()).toBeUndefined();
+    sessionStorage.setItem("ayla-commons-return-v1", JSON.stringify({ band: 4, scrollY: 300 }));
+    expect(readMenuReturn()).toEqual({ level: 6, scrollY: 300 });
   });
 });
 
 describe("Play All wording", () => {
   it("describes one eligible game as a fresh puzzle of that game, not a mix", () => {
-    const one = playAllNote([{ name: "Forest Sudoku" }], { min: 9, max: 10 });
+    const one = playAllNote([{ name: "Forest Sudoku" }]);
     expect(one).toContain("fresh Forest Sudoku puzzle");
     expect(one).not.toMatch(/mix/i);
-    expect(playAllNote([{ name: "A" }, { name: "B" }], { min: 4, max: 5 })).toMatch(/mix of 2/);
-    expect(playAllNote([], { min: 4, max: 5 })).not.toMatch(/mix/i);
+    expect(playAllNote([{ name: "A" }, { name: "B" }])).toMatch(/mix of 2/);
+    expect(playAllNote([])).not.toMatch(/mix/i);
+    for (const note of [one, playAllNote([{ name: "A" }, { name: "B" }]), playAllNote([])]) expect(note).not.toMatch(/ages?\b/i);
   });
 });

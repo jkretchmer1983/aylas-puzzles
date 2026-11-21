@@ -4,8 +4,8 @@ import { PUBLIC_GAMES } from "@/host/public-games";
 import { isPrivateQaOrigin } from "@/host/origins";
 
 const real = [
-  { gameId: "sofa", releaseId: "r1", origin: "https://aylas-sofa-has-had-enough.lovable.app" },
-  { gameId: "robot", releaseId: "r2", origin: "https://aylas-robot-shortcut.lovable.app" },
+  { gameId: "sofa", releaseId: "r1", origin: "https://aylas-sofa-has-had-enough.lovable.app", bands: [1, 2, 3, 4, 5, 6], levelsV2: true },
+  { gameId: "robot", releaseId: "r2", origin: "https://aylas-robot-shortcut.lovable.app", bands: [4, 5, 6], levelsV2: true },
 ];
 
 describe("private review harness", () => {
@@ -17,8 +17,8 @@ describe("private review harness", () => {
   it("on the private hub preview, keeps real eligibility and swaps only the origin to each child's private preview", () => {
     const hub = "https://id-preview-6--0a7ba2f9-7210-4e52-9220-51a3c422ad05.lovable.app";
     expect(reviewTargets(real, hub)).toEqual([
-      { gameId: "sofa", releaseId: "r1", origin: "https://id-preview-3--768d609f-c8f2-4324-b46a-4e824d0084eb.lovable.app" },
-      { gameId: "robot", releaseId: "r2", origin: "https://id-preview-3--58c66c34-baf4-4363-9f6f-2ac46726ea2a.lovable.app" },
+      { ...real[0], origin: "https://id-preview-3--768d609f-c8f2-4324-b46a-4e824d0084eb.lovable.app" },
+      { ...real[1], origin: "https://id-preview-3--58c66c34-baf4-4363-9f6f-2ac46726ea2a.lovable.app" },
     ]);
     expect(reviewTargets([], hub)).toEqual([]);
   });

@@ -7,6 +7,7 @@ import { CANONICAL_HUB_ORIGIN, HOST_ROLE } from "@/host/config";
 import { eligibleLaunchIds } from "@/host/eligibility";
 import { requestHostBack, requestHostNext, requestHostPrevious, useHostEmbedded } from "@/host/child-bridge";
 import { dealPlayAllGame, resumePlayAllGame } from "@/lib/play-all";
+import { DIFFICULTY_V2, isLevel, legacyBandToLevel } from "@/lib/levels";
 
 /** Search fields every menu-launched game carries so Next and the menu keep the selected band. */
 export type CommonsSearch = { from?: "commons" | undefined; all?: 1 | undefined };
@@ -38,13 +39,16 @@ export function parseRouteBand(value: unknown) {
 
 type Navigate = ReturnType<typeof useNavigate>;
 
+/** Same-origin menu search for a legacy band: the menu now takes the canonical Level (fixed band → Level table). */
+const menuSearch = (band: number) => ({ difficulty: DIFFICULTY_V2, level: legacyBandToLevel(parseRouteBand(band)) });
+
 /** Launches a fresh instance of an installed same-origin game. Unknown IDs go back to the menu. */
 export function launchCommonsGame(nav: Navigate, launchId: string, band: number, options: { all?: boolean; replace?: boolean } = {}) {
   const all = options.all ? (1 as const) : undefined;
   const replace = options.replace ?? false;
   const from = "commons" as const;
   const adapter = adapterByLaunchId(launchId);
-  if (!adapter) return nav({ to: "/", search: { band }, replace });
+  if (!adapter) return nav({ to: "/", search: menuSearch(band), replace });
   switch (adapter.route) {
     case "/robot": return nav({ to: "/robot", search: { band, s: newSeed(), from, all }, replace });
     case "/sofa": return nav({ to: "/sofa", search: { band, seed: newSeed(), from, all }, replace });
@@ -70,6 +74,16 @@ export function hubStepHref(band: number, gameId: string, step: "next" | "previo
   return `${hubOrigin}/session?${params.toString()}`;
 }
 
+/**
+ * Levels 1–10 variant for UPGRADED standalone hosts: the step carries the canonical difficulty=v2&level=N
+ * (N an integer 1–10) instead of a legacy band, so the hub keeps the same Level.
+ */
+export function hubLevelStepHref(level: number, gameId: string, step: "next" | "previous", hubOrigin: string = CANONICAL_HUB_ORIGIN) {
+  if (!isLevel(level)) throw new Error("Level must be an integer 1–10");
+  const params = new URLSearchParams({ difficulty: DIFFICULTY_V2, level: String(level), mode: "all", game: gameId, step });
+  return `${hubOrigin}/session?${params.toString()}`;
+}
+
 /** Same-origin review build: Previous opens the previous eligible type in catalog order (fresh). */
 function previousTypeGame(nav: Navigate, band: number, currentId: string) {
   const allowed = eligibleLaunchIds(getCurrentCatalog(), getCurrentRegistry(), band);
@@ -85,7 +99,7 @@ export function nextPlayAllGame(nav: Navigate, band: number, currentId: string) 
   const allowed = eligibleLaunchIds(getCurrentCatalog(), getCurrentRegistry(), band);
   const next = dealPlayAllGame(band, allowed, currentId);
   if (next) launchCommonsGame(nav, next.id, band, { all: true });
-  else nav({ to: "/", search: { band } });
+  else nav({ to: "/", search: menuSearch(band) });
 }
 
 /**
@@ -109,7 +123,7 @@ export function useCommonsGate(launchId: string, band: number, search: CommonsSe
     if (embedded) requestHostBack();
     // A game host has no menu: fail closed to the canonical hub with the same age.
     else if (HOST_ROLE === "game") window.location.replace(`${CANONICAL_HUB_ORIGIN}/?band=${band}`);
-    else void nav({ to: "/", search: { band }, replace: true });
+    else void nav({ to: "/", search: menuSearch(band), replace: true });
   }, [playable, deciding, band, nav, embedded]);
   useEffect(() => {
     if (!embedded && playable && search.all === 1) resumePlayAllGame(band, allowed, launchId);

@@ -22,23 +22,24 @@ export function saveHubSession(session: HubSession | null, review?: boolean) {
 /**
  * A standalone game host's top arrow (/session?…&game=X&step=next|previous) is recorded here, the address
  * bar is cleaned at once, and the session start consumes it exactly once — a refresh never repeats it.
+ * v2 keys the intent by Level (legacy band links are migrated to a Level before this point).
  */
-const STEP_KEY = "ayla-hub-step-intent-v1";
-export type StepIntent = { band: number; gameId: string; step: "next" | "previous" };
+const STEP_KEY = "ayla-hub-step-intent-v2";
+export type StepIntent = { level: number; gameId: string; step: "next" | "previous" };
 
 export function saveStepIntent(intent: StepIntent) {
   if (typeof window === "undefined") return;
   try { sessionStorage.setItem(STEP_KEY, JSON.stringify(intent)); } catch { /* Storage is optional. */ }
 }
 
-export function consumeStepIntent(band: number): StepIntent | null {
+export function consumeStepIntent(level: number): StepIntent | null {
   if (typeof window === "undefined") return null;
   try {
     const value: unknown = JSON.parse(sessionStorage.getItem(STEP_KEY) ?? "null");
     sessionStorage.removeItem(STEP_KEY);
     if (!value || typeof value !== "object") return null;
     const v = value as Record<string, unknown>;
-    if (v.band !== band || typeof v.gameId !== "string" || (v.step !== "next" && v.step !== "previous")) return null;
-    return { band, gameId: v.gameId, step: v.step };
+    if (v.level !== level || typeof v.gameId !== "string" || (v.step !== "next" && v.step !== "previous")) return null;
+    return { level, gameId: v.gameId, step: v.step };
   } catch { return null; }
 }

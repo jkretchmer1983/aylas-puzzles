@@ -1,4 +1,5 @@
 import { publicGameById, type PublicGame } from "./public-games";
+import { DIFFICULTY_V2, isLevel } from "@/lib/levels";
 
 /**
  * Hub ⇄ game-host postMessage protocol, version 1.
@@ -113,9 +114,14 @@ function legacyTrainLocation(game: PublicGame, raw: unknown): string | null {
 }
 
 const INSTANCE_PARAMS = ["band", "s", "seed", "t", "from", "all", "b", "o"];
-/** Child difficulty level keys (Train reports `level`). Levels are 1–2; a legacy 3 is accepted and normalized to 2. */
+/**
+ * Legacy (unversioned) child level keys (Train reports `level`): 1–2; a legacy 3 is accepted and normalized
+ * to 2. They never mean the new Levels 1–10: that scale exists only with the explicit `difficulty=v2` marker.
+ */
 const LEVEL_PARAMS = ["l", "lv", "lvl", "level"];
 export const MAX_GAME_LEVEL = 2;
+/** Versioned difficulty (hub contract v2): `difficulty=v2&level=N`, N exactly "1"…"10". Never clamped. */
+const V2_LEVEL = /^(?:[1-9]|10)$/;
 const AGE = /^(?:[3-9]|10)$/;
 const DEAL = /^\d{1,40}$/;
 /** Extra single-valued instance fields allowed only for the named /adventures games (game must equal the fixed value). */
@@ -130,13 +136,40 @@ function gameFieldRule(gameId: string, key: string): RegExp | undefined {
   return fields && own(fields, key) ? fields[key] : undefined;
 }
 
+/**
+ * The versioned difficulty of a parsed query: "none" (no difficulty key: legacy rules), a v2 Level, or
+ * invalid (difficulty repeated or not exactly "v2", level missing/repeated/out of range/not plain digits,
+ * or a legacy l/lv/lvl key mixed in).
+ */
+function v2Difficulty(params: URLSearchParams): { kind: "none" } | { kind: "v2"; level: number } | { kind: "invalid" } {
+  const difficulty = params.getAll("difficulty");
+  if (!difficulty.length) return { kind: "none" };
+  const level = params.getAll("level");
+  if (difficulty.length !== 1 || difficulty[0] !== DIFFICULTY_V2 || level.length !== 1 || !V2_LEVEL.test(level[0] ?? "")) return { kind: "invalid" };
+  if (["l", "lv", "lvl"].some((key) => params.has(key))) return { kind: "invalid" };
+  return { kind: "v2", level: Number(level[0]) };
+}
+
+/** The new Level (1–10) an href carries via difficulty=v2, else undefined (legacy or unversioned hrefs). */
+export function hrefLevel(href: string): number | undefined {
+  let url: URL;
+  try { url = new URL(href, "https://host.invalid"); } catch { return undefined; }
+  const parsed = v2Difficulty(url.searchParams);
+  return parsed.kind === "v2" && isLevel(parsed.level) ? parsed.level : undefined;
+}
+
 /** A relative href on the game's fixed path whose query only has known instance fields. */
 export function isGameRelativeHref(game: PublicGame, href: string): boolean {
   if (href.length > 400 || !href.startsWith("/") || href.startsWith("//") || /[\\\s]/.test(href)) return false;
   let url: URL;
   try { url = new URL(href, "https://host.invalid"); } catch { return false; }
   if (url.origin !== "https://host.invalid" || url.pathname !== game.path || url.hash) return false;
+  const difficulty = v2Difficulty(url.searchParams);
+  if (difficulty.kind === "invalid") return false;
+  const v2 = difficulty.kind === "v2";
   for (const [key, value] of url.searchParams) {
+    // Already validated as one exact difficulty=v2 plus one exact Level 1–10.
+    if (v2 && (key === "difficulty" || key === "level")) continue;
     const rule = gameFieldRule(game.gameId, key);
     // Game-specific fields (GAME_FIELDS) win; game/age/deal exist only for games that list them.
     if (rule || key === "game" || key === "age" || key === "deal") {
@@ -154,10 +187,14 @@ export function isGameRelativeHref(game: PublicGame, href: string): boolean {
   return true;
 }
 
-/** Validated same-game href with any legacy level 3 rewritten to the current cap (2); null if unsafe. */
+/**
+ * Validated same-game href; null if unsafe. A versioned difficulty=v2 Level (1–10) is kept exactly; only an
+ * unversioned legacy level 3 is rewritten to the legacy cap (2).
+ */
 export function normalizeGameHref(game: PublicGame, href: string): string | null {
   if (!isGameRelativeHref(game, href)) return null;
   const url = new URL(href, "https://host.invalid");
+  if (v2Difficulty(url.searchParams).kind === "v2") return href;
   let changed = false;
   for (const key of LEVEL_PARAMS) {
     const value = url.searchParams.get(key);
@@ -169,7 +206,12 @@ export function normalizeGameHref(game: PublicGame, href: string): string | null
 export type LaunchSpec = {
   origin: string;
   game: PublicGame;
+  /** Compatibility age band the game's host gate checks (legacyBandFor the game's live dashboard ages). */
   band: number;
+  /** The hub Level (1–10). Sent as difficulty=v2&level=N only to games that support Levels 1–10. */
+  level: number;
+  /** True only for games that implement Levels 1–10; legacy games never receive difficulty/level. */
+  levelsV2: boolean;
   identity: HostIdentity;
   phase: HostPhase;
   /** Fresh seed for engines that take one; null lets the engine deal its own fresh seed. */
@@ -188,6 +230,11 @@ export function buildLaunchUrl(spec: LaunchSpec): string {
   if (!resume) {
     for (const [key, value] of Object.entries(game.fixed)) url.searchParams.set(key, value);
     url.searchParams.set("band", String(spec.band));
+    if (spec.levelsV2) {
+      if (!isLevel(spec.level)) throw new Error("Launch level must be an integer 1–10");
+      url.searchParams.set("difficulty", DIFFICULTY_V2);
+      url.searchParams.set("level", String(spec.level));
+    }
     if (game.seedParam && spec.seed !== null) url.searchParams.set(game.seedParam, String(spec.seed));
     url.searchParams.set("from", "commons");
   }
