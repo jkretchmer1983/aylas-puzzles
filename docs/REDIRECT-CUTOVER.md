@@ -1,3 +1,5 @@
+> **Superseded (2026-12-16):** the old address now redirects (308) to `https://aylaspuzzles.com` via `src/lib/legacy-hub-redirect.ts` in `src/start.ts`. The 302-to-unified hook described below was removed from `src/server.ts`; this file is kept as history only.
+
 # Old hub → unified app redirect
 - Before SHA: cd923c151bb3f4f47699babde5f6df30397f996b; rollback public release: 20261121210323-q4f62x.
 - Mechanism: `src/server.ts` returns 302 (no-store) from `redirectTarget` in `src/lib/site-redirect.ts` for top-level GET/HEAD document loads on aylas-puzzles.lovable.app only, to fixed https://aylas-puzzles-unified.lovable.app.

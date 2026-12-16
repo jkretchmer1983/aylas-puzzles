@@ -1,6 +1,12 @@
 import { createStart, createCsrfMiddleware, createMiddleware } from "@tanstack/react-start";
 
 import { renderErrorPage } from "./lib/error-page";
+import { legacyHubRedirectResponse } from "./lib/legacy-hub-redirect";
+
+// Runs first, before any rendering: the retired hub address answers page navigations with a permanent redirect.
+const legacyHubRedirectMiddleware = createMiddleware().server(async ({ next, request }) => {
+  return legacyHubRedirectResponse(request) ?? (await next());
+});
 
 const errorMiddleware = createMiddleware().server(async ({ next }) => {
   try {
@@ -25,5 +31,5 @@ const csrfMiddleware = createCsrfMiddleware({
 });
 
 export const startInstance = createStart(() => ({
-  requestMiddleware: [errorMiddleware, csrfMiddleware],
+  requestMiddleware: [legacyHubRedirectMiddleware, errorMiddleware, csrfMiddleware],
 }));
